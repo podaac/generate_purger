@@ -397,7 +397,7 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
             except botocore.exceptions.ClientError as e:
                 raise e
             except Exception as e:
-                logger.error(f"Error encountered - {e}")
+                logger.error(f"Error encountered - {type(e).__name__}: {e}")
                 logger.info(f"Response - {res}")  
                 logger.info(f"L2P granule could not be located: {l2p}.")
                 logger.info("Discontinuing search and removal. Deletion operations will continue at next run.")
