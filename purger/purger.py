@@ -437,7 +437,10 @@ def report_s3(s3_dict, del_dict, logger):
     deleted = 0
     for dataset in datasets:
         to_delete += len(s3_dict[dataset])
-        deleted += len(del_dict[dataset])
+        try:
+            deleted += len(del_dict[dataset])
+        except KeyError as e:
+            print(f"Missing key {e} in del_dict. Full del_dict: {del_dict}")
 
     logger.info(f"{to_delete} L2P granules were found.")
     logger.info(f"{deleted} L2P granules were deleted.")
