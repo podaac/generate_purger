@@ -132,7 +132,7 @@ jobs:
       # Build and push Lambda container
       - name: Build and Push to AWS ECR
         run: |
-          docker build -t $REGISTRY/$REPOSITORY:$IMAGE_TAG .
+          docker build --provenance=false -t $REGISTRY/$REPOSITORY:$IMAGE_TAG .
           docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
       
       # Set up TF_VAR environment variables
