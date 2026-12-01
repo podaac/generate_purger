@@ -382,6 +382,7 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
                     "readable_granule_name": l2p
                 }
                 res = requests.post(url=cmr_url, headers=headers, params=params)
+                res.raise_for_status()
                 coll = res.json()
 
                 # Parse response
@@ -402,6 +403,18 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
                 if res is not None:
                     logger.info(f"Response status - {res.status_code}")
                     logger.info(f"Response body - {res.text}")
+                    if res.status_code == 502:
+                        safe_headers = {
+                            k: ("Bearer ***" if k.lower() == "authorization" else v)
+                            for k, v in res.request.headers.items()
+                        }
+                        logger.error(
+                            f"502 Bad Gateway request details - "
+                            f"Method: {res.request.method}, "
+                            f"URL: {res.request.url}, "
+                            f"Headers: {safe_headers}, "
+                            f"Body: {res.request.body}"
+                        )
                 else:
                     logger.info("Response - None (request failed before receiving a response)")
                 logger.info(f"L2P granule could not be located: {l2p}.")
