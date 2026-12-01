@@ -373,14 +373,15 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
         logger.info(f"Querying and deleting data for: {DATASETS[dataset]}.")
         del_dict[dataset] = []
         for l2p in l2ps:
+            res = None
             try:
                 # Search for granule
-                headers = { "Authorization": f"Bearer {token}" }
+                headers = {"Authorization": f"Bearer {token}"}
                 params = {
                     "short_name": DATASETS[dataset],
                     "readable_granule_name": l2p
                 }
-                res = requests.post(url=cmr_url, headers=headers, params=params)      
+                res = requests.post(url=cmr_url, headers=headers, params=params)
                 coll = res.json()
 
                 # Parse response
@@ -389,16 +390,20 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
                 elif "hits" in coll.keys() and coll["hits"] > 0:
                     files = coll["items"][0]["umm"]["DataGranule"]["ArchiveAndDistributionInformation"]
                     for file in files:
-                        if file["Name"] == f"{l2p}.nc": 
+                        if file["Name"] == f"{l2p}.nc":
                             del_dict[dataset].append(l2p)
-                            delete_l2p(s3, bucket, dataset, l2p ,logger)
+                            delete_l2p(s3, bucket, dataset, l2p, logger)
                 elif "hits" in coll.keys() and coll["hits"] == 0:
                     logger.info(f"{l2p} exists in S3 but was not ingested.")
             except botocore.exceptions.ClientError as e:
                 raise e
             except Exception as e:
                 logger.error(f"Error encountered - {type(e).__name__}: {e}")
-                logger.info(f"Response - {res}")  
+                if res is not None:
+                    logger.info(f"Response status - {res.status_code}")
+                    logger.info(f"Response body - {res.text}")
+                else:
+                    logger.info("Response - None (request failed before receiving a response)")
                 logger.info(f"L2P granule could not be located: {l2p}.")
                 logger.info("Discontinuing search and removal. Deletion operations will continue at next run.")
                 return del_dict
