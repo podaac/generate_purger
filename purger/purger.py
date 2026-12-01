@@ -373,14 +373,16 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
         logger.info(f"Querying and deleting data for: {DATASETS[dataset]}.")
         del_dict[dataset] = []
         for l2p in l2ps:
+            res = None
             try:
                 # Search for granule
-                headers = { "Authorization": f"Bearer {token}" }
+                headers = {"Authorization": f"Bearer {token}"}
                 params = {
                     "short_name": DATASETS[dataset],
                     "readable_granule_name": l2p
                 }
-                res = requests.post(url=cmr_url, headers=headers, params=params)      
+                res = requests.post(url=cmr_url, headers=headers, params=params)
+                res.raise_for_status()
                 coll = res.json()
 
                 # Parse response
@@ -389,16 +391,32 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
                 elif "hits" in coll.keys() and coll["hits"] > 0:
                     files = coll["items"][0]["umm"]["DataGranule"]["ArchiveAndDistributionInformation"]
                     for file in files:
-                        if file["Name"] == f"{l2p}.nc": 
+                        if file["Name"] == f"{l2p}.nc":
                             del_dict[dataset].append(l2p)
-                            delete_l2p(s3, bucket, dataset, l2p ,logger)
+                            delete_l2p(s3, bucket, dataset, l2p, logger)
                 elif "hits" in coll.keys() and coll["hits"] == 0:
                     logger.info(f"{l2p} exists in S3 but was not ingested.")
             except botocore.exceptions.ClientError as e:
                 raise e
             except Exception as e:
-                logger.error(f"Error encountered - {e}")
-                logger.info(f"Response - {res}")  
+                logger.error(f"Error encountered - {type(e).__name__}: {e}")
+                if res is not None:
+                    logger.info(f"Response status - {res.status_code}")
+                    logger.info(f"Response body - {res.text}")
+                    if res.status_code == 502:
+                        safe_headers = {
+                            k: ("Bearer ***" if k.lower() == "authorization" else v)
+                            for k, v in res.request.headers.items()
+                        }
+                        logger.error(
+                            f"502 Bad Gateway request details - "
+                            f"Method: {res.request.method}, "
+                            f"URL: {res.request.url}, "
+                            f"Headers: {safe_headers}, "
+                            f"Body: {res.request.body}"
+                        )
+                else:
+                    logger.info("Response - None (request failed before receiving a response)")
                 logger.info(f"L2P granule could not be located: {l2p}.")
                 logger.info("Discontinuing search and removal. Deletion operations will continue at next run.")
                 return del_dict
@@ -437,7 +455,10 @@ def report_s3(s3_dict, del_dict, logger):
     deleted = 0
     for dataset in datasets:
         to_delete += len(s3_dict[dataset])
-        deleted += len(del_dict[dataset])
+        try:
+            deleted += len(del_dict[dataset])
+        except KeyError as e:
+            print(f"Missing key {e} in del_dict. Full del_dict: {del_dict}")
 
     logger.info(f"{to_delete} L2P granules were found.")
     logger.info(f"{deleted} L2P granules were deleted.")
