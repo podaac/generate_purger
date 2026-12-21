@@ -32,7 +32,8 @@ TOPIC_STRING = "batch-job-failure"
 DATASETS = {
     "aqua": "MODIS_A-JPL-L2P-v2019.0", 
     "terra": "MODIS_T-JPL-L2P-v2019.0", 
-    "viirs": "VIIRS_NPP-JPL-L2P-v2016.2"
+    "viirs": "VIIRS_NPP-JPL-L2P-v2016.2", 
+    "jpss1": "VIIRS_JPSS1-JPL-L2P-v2024.0"
 }
 
 # Functions
@@ -144,12 +145,16 @@ def sort_holding_tank(purger_dict, today, logger):
     """Sort the holding tank files by processing type: quicklook or refined."""
         
     # Combine quicklook and refined file lists
-    holding_tank = [*set(purger_dict["combiner"]["holding_tank_quicklook"]["file_list"] + purger_dict["combiner"]["holding_tank_refined_modis"]["file_list"] + purger_dict["combiner"]["holding_tank_refined_viirs"]["file_list"])]
+    holding_tank = [*set(purger_dict["combiner"]["holding_tank_quicklook"]["file_list"] + 
+                         purger_dict["combiner"]["holding_tank_refined_modis"]["file_list"] + 
+                         purger_dict["combiner"]["holding_tank_refined_viirs"]["file_list"] + 
+                         purger_dict["combiner"]["holding_tank_refined_jpss1"]["file_list"])]
 
     # Clear dictionary file lists
     purger_dict["combiner"]["holding_tank_quicklook"]["file_list"] = []
     purger_dict["combiner"]["holding_tank_refined_modis"]["file_list"] = []
     purger_dict["combiner"]["holding_tank_refined_viirs"]["file_list"] = [] 
+    purger_dict["combiner"]["holding_tank_refined_jpss1"]["file_list"] = [] 
         
     # Sort lists by processing type
     for nc_file in holding_tank:
@@ -193,8 +198,12 @@ def sort_refined_holding(nc_file, today, file_mod, purger_dict):
             purger_dict["combiner"]["holding_tank_refined_modis"]["file_list"].append(nc_file)
             
     if "VIIRS" in nc_file.name:
-        if (age_hours >= purger_dict["combiner"]["holding_tank_refined_viirs"]["threshold"]):
-            purger_dict["combiner"]["holding_tank_refined_viirs"]["file_list"].append(nc_file)
+        if "JPSS1" in nc_file.name: #VIIRS and JPSS1
+            if (age_hours >= purger_dict["combiner"]["holding_tank_refined_jpss1"]["threshold"]):
+                purger_dict["combiner"]["holding_tank_refined_jpss1"]["file_list"].append(nc_file)
+        else: # Just VIIRS
+            if (age_hours >= purger_dict["combiner"]["holding_tank_refined_viirs"]["threshold"]):
+                purger_dict["combiner"]["holding_tank_refined_viirs"]["file_list"].append(nc_file)
         
 def archive_and_delete(purger_dict, logger):
     """Archive and/or delete files found in list for each component path.
@@ -364,14 +373,16 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
         logger.info(f"Querying and deleting data for: {DATASETS[dataset]}.")
         del_dict[dataset] = []
         for l2p in l2ps:
+            res = None
             try:
                 # Search for granule
-                headers = { "Authorization": f"Bearer {token}" }
+                headers = {"Authorization": f"Bearer {token}"}
                 params = {
                     "short_name": DATASETS[dataset],
                     "readable_granule_name": l2p
                 }
-                res = requests.post(url=cmr_url, headers=headers, params=params)      
+                res = requests.post(url=cmr_url, headers=headers, params=params)
+                res.raise_for_status()
                 coll = res.json()
 
                 # Parse response
@@ -380,16 +391,32 @@ def query_cmr_and_delete(s3, bucket, s3_dict, prefix, logger):
                 elif "hits" in coll.keys() and coll["hits"] > 0:
                     files = coll["items"][0]["umm"]["DataGranule"]["ArchiveAndDistributionInformation"]
                     for file in files:
-                        if file["Name"] == f"{l2p}.nc": 
+                        if file["Name"] == f"{l2p}.nc":
                             del_dict[dataset].append(l2p)
-                            delete_l2p(s3, bucket, dataset, l2p ,logger)
+                            delete_l2p(s3, bucket, dataset, l2p, logger)
                 elif "hits" in coll.keys() and coll["hits"] == 0:
                     logger.info(f"{l2p} exists in S3 but was not ingested.")
             except botocore.exceptions.ClientError as e:
                 raise e
             except Exception as e:
-                logger.error(f"Error encountered - {e}")
-                logger.info(f"Response - {res}")  
+                logger.error(f"Error encountered - {type(e).__name__}: {e}")
+                if res is not None:
+                    logger.info(f"Response status - {res.status_code}")
+                    logger.info(f"Response body - {res.text}")
+                    if res.status_code == 502:
+                        safe_headers = {
+                            k: ("Bearer ***" if k.lower() == "authorization" else v)
+                            for k, v in res.request.headers.items()
+                        }
+                        logger.error(
+                            f"502 Bad Gateway request details - "
+                            f"Method: {res.request.method}, "
+                            f"URL: {res.request.url}, "
+                            f"Headers: {safe_headers}, "
+                            f"Body: {res.request.body}"
+                        )
+                else:
+                    logger.info("Response - None (request failed before receiving a response)")
                 logger.info(f"L2P granule could not be located: {l2p}.")
                 logger.info("Discontinuing search and removal. Deletion operations will continue at next run.")
                 return del_dict
@@ -428,7 +455,10 @@ def report_s3(s3_dict, del_dict, logger):
     deleted = 0
     for dataset in datasets:
         to_delete += len(s3_dict[dataset])
-        deleted += len(del_dict[dataset])
+        try:
+            deleted += len(del_dict[dataset])
+        except KeyError as e:
+            print(f"Missing key {e} in del_dict. Full del_dict: {del_dict}")
 
     logger.info(f"{to_delete} L2P granules were found.")
     logger.info(f"{deleted} L2P granules were deleted.")
